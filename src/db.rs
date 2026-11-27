@@ -1,74 +1,65 @@
 use std::process;
 use configparser::ini::Ini;
-use r2d2_postgres::PostgresConnectionManager;
-use r2d2::Pool;
-use postgres::NoTls;
+use postgres::{Client, Config, NoTls};
 
-/// Connect to database an return an optional connection
-/// If errors occurs exit program
-fn get_conn(dbname: &str, host: &str, db_user: &str, password: &str, db_port: &str) -> Option<Pool<PostgresConnectionManager<NoTls>>>{
+const CREDENTIALS_FILE: &str = "/var/local/communication/db.ini";
 
-    // Tenemos los parametros para conexion a la base de datos
-    let params =format!("host={} user={} dbname={} password={} port={}", host, db_user, dbname, password, db_port);
-    let manager = PostgresConnectionManager::new(
-        params.as_str().parse().unwrap(),
-        NoTls,
-    );
-
-    let pool = Pool::new(manager);
-
-    // Conectamos a la base de datos
-    match pool{
-        Ok(connection) => Some(connection),
-        Err(error) => {
-            print!("Ocurrio un error al crear conexion {}", error);
-            None
-        }
-    }
+/// Credenciales de conexion al servidor Postgres
+pub struct Credentials {
+    host: String,
+    user: String,
+    password: String,
+    port: u16,
 }
 
 /// Lee las credenciales de conexion desde db.ini
-fn load_credentials() -> Option<(String, String, String, String)> {
+/// Si no se pueden obtener termina el programa
+pub fn load_credentials() -> Credentials {
     let mut config = Ini::new();
-    let parser = config.load("/var/local/communication/db.ini").unwrap_or_else(|err|{
+    if let Err(err) = config.load(CREDENTIALS_FILE) {
         println!("No se pudo leer el archivo {}", err);
         process::exit(1);
-    });
+    }
 
-    let section = parser.get("database").unwrap();
+    let required = |key: &str| {
+        config.get("database", key).unwrap_or_else(|| {
+            println!("Falta la clave {} en la seccion [database] de {}", key, CREDENTIALS_FILE);
+            process::exit(1);
+        })
+    };
 
-    let host = section.get("host").unwrap().as_ref()?.clone();
-    let db_user = section.get("db_user").unwrap().as_ref()?.clone();
-    let db_password = section.get("db_password").unwrap().as_ref()?.clone();
-    let db_port = section
-        .get("db_port")
-        .and_then(|v| v.clone())
-        .unwrap_or_else(|| String::from("5432"));
+    let port = match config.get("database", "db_port") {
+        Some(value) => value.parse().unwrap_or_else(|_| {
+            println!("El valor de db_port no es un puerto valido: {}", value);
+            process::exit(1);
+        }),
+        None => 5432,
+    };
 
-    Some((host, db_user, db_password, db_port))
+    Credentials {
+        host: required("host"),
+        user: required("db_user"),
+        password: required("db_password"),
+        port,
+    }
+}
+
+/// Abre una conexion directa a la base indicada
+pub fn connect(credentials: &Credentials, dbname: &str) -> Result<Client, postgres::Error> {
+    Config::new()
+        .host(&credentials.host)
+        .port(credentials.port)
+        .user(&credentials.user)
+        .password(&credentials.password)
+        .dbname(dbname)
+        .connect(NoTls)
 }
 
 /// Lista las bases de datos del servidor Postgres, excluyendo las del sistema
-pub fn list_databases() -> Vec<String> {
-    let (host, db_user, db_password, db_port) = match load_credentials() {
-        Some(creds) => creds,
-        None => {
-            println!("No se pudieron obtener las credenciales de la base de datos");
-            process::exit(1);
-        }
-    };
-
+pub fn list_databases(credentials: &Credentials) -> Vec<String> {
     // Conectamos a la base del sistema para consultar el catalogo
-    let pool = match get_conn("postgres", &host, &db_user, &db_password, &db_port) {
-        Some(pool) => pool,
-        None => {
-            println!("No se pudo conectar a la base postgres para listar bases");
-            process::exit(1);
-        }
-    };
-
-    let mut conn = pool.get().unwrap_or_else(|err| {
-        println!("Error al obtener conexion del pool: {}", err);
+    let mut conn = connect(credentials, "postgres").unwrap_or_else(|err| {
+        println!("No se pudo conectar a la base postgres para listar bases: {}", err);
         process::exit(1);
     });
 
@@ -86,12 +77,4 @@ pub fn list_databases() -> Vec<String> {
         });
 
     rows.iter().map(|row| row.get::<_, String>(0)).collect()
-}
-
-/// Connect to database
-pub fn connect(dbname: &str) -> Option<Pool<PostgresConnectionManager<NoTls>>>{
-    let (host, db_user, db_password, db_port) = load_credentials()?;
-
-    // Conectamos a la base de datos
-    get_conn(dbname, host.as_str(), db_user.as_str(), db_password.as_str(), db_port.as_str())
 }

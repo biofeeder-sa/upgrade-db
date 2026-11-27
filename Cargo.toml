@@ -5,7 +5,5 @@ edition = "2021"
 
 [dependencies]
 postgres = "0.19"
-r2d2 = "0.8"
-r2d2_postgres = "0.18"
 configparser = "3"
 http_req = "0.14"

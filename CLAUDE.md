@@ -24,15 +24,15 @@ upgrade_modules <module1,module2,...>      # upgrade mode
 upgrade_modules test <field> <table>       # test mode
 ```
 
-- **Upgrade mode**: for each database, runs `UPDATE ir_module_module SET state='to upgrade' WHERE name=$1 AND state='installed'` for each comma-separated module name (zero rows affected is reported as `OMITIDO`). It only sets the flag; the upgrade happens when Odoo loads that database's registry after a restart, which for most databases means the first HTTP request — so the full flow is upgrade mode, restart Odoo, then test mode. A failed update is retried once.
-- **Test mode** (first argument is literally `test`): for each database, does an HTTP GET to `https://<db_name>.api.aquasonic.io/web/login` (to make Odoo load that database's registry), then runs `SELECT <field> FROM <table> LIMIT 1` and reports OK or a missing-column error.
+- **Upgrade mode**: for each database, runs one recursive-CTE `UPDATE` that sets `state='to upgrade'` on the comma-separated modules and, mirroring Odoo's `button_upgrade`, on every installed module that depends on them (via `ir_module_module_dependency`). Only modules in state `installed` are touched; a requested module that was not marked is reported as `OMITIDO`. It only sets the flag; the upgrade happens when Odoo loads that database's registry after a restart, which for most databases means the first HTTP request — so the full flow is upgrade mode, restart Odoo, then test mode. A failed update is retried once.
+- **Test mode** (first argument is literally `test`): for each database, does an HTTP GET to `https://<db_name>.api.aquasonic.io/web/login` (to make Odoo load that database's registry), and fails the database if the response is not 2xx/3xx, if any module is still in `to upgrade` / `to install` / `to remove`, or if `SELECT <field> FROM <table> LIMIT 1` errors.
 
 Arguments are read with `unwrap()`, so missing arguments panic rather than print usage. Per-database failures (connection, HTTP, SQL) are reported and the loop continues; a final line lists the databases with errors. The exit code is 0 either way.
 
 ## Architecture notes
 
 - `src/db.rs` owns all connection concerns. Credentials are read from a hardcoded path, `/var/local/communication/db.ini`, section `[database]`, keys `host`, `db_user`, `db_password`, and optional `db_port` (default `5432`). Connections use `NoTls`.
-- `db::list_databases()` connects to the `postgres` database and reads `pg_database`, excluding templates and `postgres` itself. `db::connect(name)` re-reads the INI file and builds a new r2d2 pool per database.
+- `db::load_credentials()` is called once in `main` and the `Credentials` are passed by reference. `db::list_databases()` connects to the `postgres` database and reads `pg_database`, excluding templates and `postgres` itself. `db::connect()` opens one plain `postgres::Client` per database — there is deliberately no connection pool, since each database gets a single short-lived connection.
 - `src/main.rs` is the whole control flow: parse args, list databases, loop.
 
 ## Things to be careful about
