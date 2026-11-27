@@ -119,12 +119,8 @@ where
     let workers = MAX_PARALLEL.min(databases.len());
     thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(|| loop {
-                // Cada hilo toma la siguiente base sin procesar
-                let db_name = match databases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    Some(db_name) => db_name,
-                    None => break,
-                };
+            scope.spawn(|| while let Some(db_name) = databases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                // Cada hilo toma la siguiente base sin procesar                
                 let (ok, lines) = process(db_name);
                 // Un solo println por base para no mezclar la salida de los hilos
                 println!("{}", lines.join("\n"));
@@ -237,7 +233,7 @@ fn main() {
     let modules_name = args.next().unwrap();
     let mut field: String = String::new();
     let mut table: String = String::new();
-    if modules_name == "test".to_string(){
+    if modules_name == "test"{
         field = args.next().unwrap();
         table = args.next().unwrap();
         testing = true;
