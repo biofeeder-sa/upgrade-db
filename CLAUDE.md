@@ -33,7 +33,7 @@ Arguments are read with `unwrap()`, so missing arguments panic rather than print
 
 - `src/db.rs` owns all connection concerns. Credentials are read from a hardcoded path, `/var/local/communication/db.ini`, section `[database]`, keys `host`, `db_user`, `db_password`, and optional `db_port` (default `5432`). Connections use `NoTls`.
 - `db::load_credentials()` is called once in `main` and the `Credentials` are passed by reference. `db::list_databases()` connects to the `postgres` database and reads `pg_database`, excluding templates and `postgres` itself. `db::connect()` opens one plain `postgres::Client` per database — there is deliberately no connection pool, since each database gets a single short-lived connection.
-- `src/main.rs` is the whole control flow: parse args, list databases, loop.
+- `src/main.rs` is the whole control flow: parse args, list databases, then call `upgrade_database` or `test_database` per database. Upgrade mode is sequential. Test mode runs up to `MAX_TEST_THREADS` (4) databases at once with `std::thread::scope`, because each HTTP request can trigger a full Odoo upgrade; `test_database` returns its output lines so each database is printed in one `println!` and threads don't interleave. Output order in test mode is therefore not the database order.
 
 ## Things to be careful about
 
